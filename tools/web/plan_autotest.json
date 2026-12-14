@@ -1,0 +1,9 @@
+{
+  "timeout": 150000,
+  "pre": [],
+  "steps": [
+    {"until": "GMTT: RESULT", "timeout": 120000},
+    {"shot": "tests"},
+    {"eval": "JSON.stringify({tap: typeof window.tap, mock: !!(window.tap && window.tap.__gmtaptapMock)})"}
+  ]
+}

@@ -1,0 +1,6 @@
+# vendor downloads kept for reference while building (TapTap's SDKs are fetched, never committed)
+_sdk/
+# CMake / Xcode build trees
+source/GMTapTap_gml/extensions/GMTapTap/source/out/
+# TapSDK iOS, fetched by tools/mac/fetch_tapsdk_ios.sh
+source/GMTapTap_gml/extensions/GMTapTap/source/third_party/tapsdk_ios

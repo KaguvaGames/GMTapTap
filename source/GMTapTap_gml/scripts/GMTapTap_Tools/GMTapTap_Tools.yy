@@ -1,0 +1,10 @@
+{
+  "$GMScript":"v1",
+  "%Name":"GMTapTap_Tools",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"GMTapTap_Tools",
+  "parent":{"name":"GMTapTap","path":"folders/GMTapTap.yy",},
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

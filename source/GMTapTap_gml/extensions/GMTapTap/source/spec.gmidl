@@ -1,0 +1,515 @@
+[gml_api]
+module GMTapTap;
+
+// GMTapTap: the TapTap SDK (TapSDK v4) for GameMaker.
+//   Android: TapSDK Android 4.11.3 (Java over the Kotlin SDK, com.taptap.sdk:*).
+//   iOS:     TapSDK iOS 4.11.3 (Objective-C++ over the SDK's ObjC / Swift-generated headers, pod 'TapTapSDK').
+//   Windows: TapSDK PC 4.6.1 (taptap_api.dll, loaded at run time; the game must be started by TapTap PC).
+//   HTML5:   TapTap H5 mini-games (the `tap` object TapTap's app injects; in a normal browser every call answers
+//            TapTapStatus.PlatformNotFound).
+//   macOS / Linux: stubs; every call answers TapTapStatus.NotSupported.
+//
+// Conventions
+//  - Every function that can fail returns a TapTapStatus at once (Ok = the request was accepted).
+//  - Every function that takes a one-shot callback calls it EXACTLY ONCE, on a later frame, on the game's thread, also
+//    when the returned status is not Ok. The callback gets one struct `result`:
+//        result.success        bool
+//        result.status         TapTapStatus
+//        result.error_code     the SDK's own error number (0 when there is none)
+//        result.error_message  string ("" on success)
+//    plus the fields named next to each function (always present; undefined / "" / 0 when the call failed).
+//  - Listeners (taptap_*_set_listener) stay set and are called each time the SDK reports something. What the SDK
+//    reports before a listener is set is kept (up to 32 payloads per listener) and delivered when it is set.
+//  - Structs that appear in several results:
+//        account  { open_id, union_id, name, avatar, email, kid, mac_key, token_type, mac_algorithm, scopes }
+//                 (kid + mac_key are the MAC token your server signs TapTap OpenAPI calls with)
+//        score    { rank, rank_display, score, score_display, submitted_time, name, avatar, open_id, union_id }
+//        board    { leaderboard_id, name, period_token, period_display }
+//        archive  { uuid, file_id, name, summary, extra, playtime, save_size, cover_size, created_time, modified_time }
+
+// ============================================================
+// Enums
+// ============================================================
+
+// Returned by every function that can fail, and result.status in every callback
+[global, bind = typed_gml]
+enum TapTapStatus : int32
+{
+    Ok = 0,
+    // taptap_init has not been called, or it failed
+    NotInitialized = -1,
+    // Not available on this platform or in this region (taptap_get_last_error says why)
+    NotSupported = -2,
+    // An argument is empty or out of range (taptap_get_last_error says which)
+    InvalidArgument = -3,
+    // taptap_init was already called
+    AlreadyInitialized = -4,
+    // Android: no Activity yet
+    NoActivity = -5,
+    // A request of the same kind is still running: wait for its callback
+    Busy = -6,
+    // The call needs a TapTap login first (taptap_login)
+    NotLoggedIn = -7,
+    // The player closed the TapTap window (login, real-name...)
+    Cancelled = -8,
+    // TapTap PC: the game was not started by TapTap; TapTap starts it again. Call game_end() now
+    RestartRequired = -9,
+    // TapTap itself is missing: TapTap PC not installed / not running / taptap_api.dll not found, or an HTML5
+    // build that does not run inside a TapTap mini-game
+    PlatformNotFound = -10,
+    // The SDK answered with an error (result.error_code / error_message say what)
+    SdkError = -100,
+}
+
+// TapTapConfig.region. A CN app (developer.taptap.cn) and a Global app (developer.taptap.io) have different keys
+[global, bind = typed_gml]
+enum TapTapRegion : int32
+{
+    CN = 0,
+    Global = 1,
+}
+
+// TapTapConfig.preferred_language (the SDK's own UI)
+[global, bind = typed_gml]
+enum TapTapLanguage : int32
+{
+    Auto = 0,
+    ZhHans = 1,
+    En = 2,
+    ZhHant = 3,
+    Ja = 4,
+    Ko = 5,
+    Th = 6,
+    Id = 7,
+    De = 8,
+    Es = 9,
+    Fr = 10,
+    Pt = 11,
+    Ru = 12,
+    Tr = 13,
+    Vi = 14,
+}
+
+// Leaderboard collection
+[global, bind = typed_gml]
+enum TapTapCollection : int32
+{
+    Public = 0,
+    Friends = 1,
+}
+
+// taptap_remove_listener
+[global, bind = typed_gml]
+enum TapTapListener : int32
+{
+    System = 0,
+    Compliance = 1,
+    Achievement = 2,
+    Leaderboard = 3,
+    CloudSave = 4,
+    Ownership = 5,
+    Moment = 6,
+}
+
+// payload.code of the compliance listener (TapTap's own numbers; Action is GMTapTap's, for TapTap PC)
+[global, bind = typed_gml]
+enum TapTapComplianceCode : int32
+{
+    // The player may play (real-name done, inside the allowed hours)
+    LoginSuccess = 500,
+    // Compliance ended (taptap_compliance_exit, or the credentials became invalid): go back to your login
+    Exited = 1000,
+    // The player chose "switch account" (only with compliance_show_switch_account)
+    SwitchAccount = 1001,
+    // Minor outside the allowed hours: stop play
+    PeriodRestrict = 1030,
+    // Minor out of play time (TapTap deprecated it in 4.10.7; still sent by older back ends)
+    DurationLimit = 1050,
+    // Below the game's age limit (the SDK shows its own window since 4.11.3)
+    AgeLimit = 1100,
+    // Bad client config or no network: let the player retry taptap_compliance_startup
+    InvalidClientOrNetworkError = 1200,
+    // The player closed the real-name window: may retry
+    RealNameStop = 9002,
+    // TapTap PC: an anti-addiction action. payload.action / title / description / duration_seconds; the GAME shows it
+    Action = 8002,
+}
+
+// payload.action of a TapTapComplianceCode.Action payload (TapTap PC)
+[global, bind = typed_gml]
+enum TapTapComplianceAction : int32
+{
+    None = 0,
+    // Show title + description for duration_seconds
+    Toast = 1,
+    // Show a dialog the player must close
+    Alert = 2,
+    // Save and quit the game now
+    Exit = 3,
+}
+
+// payload.state of the system listener (TapTap PC)
+[global, bind = typed_gml]
+enum TapTapSystemState : int32
+{
+    Unknown = 0,
+    // TapTap PC reaches TapTap's servers again
+    PlatformOnline = 1,
+    // TapTap PC lost its servers (refunds etc. are not seen until it is back)
+    PlatformOffline = 2,
+    // TapTap PC is quitting: save and quit now
+    PlatformShutdown = 3,
+    // The same account started this game on another device (payload.device_name)
+    DuplicateSession = 4,
+}
+
+// ============================================================
+// Records
+// ============================================================
+
+// taptap_init. client_id is required; every other field is optional
+[global]
+class `[[TapTapConfig]]` prototype Object
+{
+    // The game's Client ID (developer centre > 游戏服务 > 应用配置). TapTap PC and mobile use the same one
+    [field] property client_id : string { get; set; }
+
+    // Android / iOS: the Client Token from the same page
+    [field] property client_token : string { get; set; }
+
+    // TapTapRegion
+    [field] property region : int32 { get; set; }
+
+    // The SDK's logs (logcat / Xcode console). Default false
+    [field, type_hint = `bool?`]
+    property enable_log : gmval { get; set; }
+
+    // Android / iOS: true portrait, false landscape (the SDK's windows follow it). Default landscape
+    [field, type_hint = `bool?`]
+    property portrait : gmval { get; set; }
+
+    // TapTapLanguage. Default Auto
+    [field, type_hint = `int32?`]
+    property preferred_language : gmval { get; set; }
+
+    // Default: the app's version
+    [field, type_hint = `string?`]
+    property game_version : gmval { get; set; }
+
+    // TapDB: the distribution channel name
+    [field, type_hint = `string?`]
+    property channel : gmval { get; set; }
+
+    // TapDB analytics on. Default true
+    [field, type_hint = `bool?`]
+    property enable_event : gmval { get; set; }
+
+    // Compliance: show the "switch account" button (gives TapTapComplianceCode.SwitchAccount). Default false
+    [field, type_hint = `bool?`]
+    property compliance_show_switch_account : gmval { get; set; }
+
+    // Compliance: ask the player to share the age range (false: silent real-name, no age range). Default true
+    [field, type_hint = `bool?`]
+    property compliance_use_age_range : gmval { get; set; }
+
+    // Achievements: TapTap's own toast when one unlocks. Default true
+    [field, type_hint = `bool?`]
+    property achievement_toast : gmval { get; set; }
+
+    // TapTap PC: the Client Public Key (same page as the Client ID)
+    [field, type_hint = `string?`]
+    property pc_public_key : gmval { get; set; }
+
+    // TapTap PC: check that TapTap started the game, and if not let it start the game again
+    // (result.status RestartRequired). Turn it off only to test without TapTap. Default true
+    [field, type_hint = `bool?`]
+    property pc_restart_if_necessary : gmval { get; set; }
+}
+
+// taptap_cloudsave_create / taptap_cloudsave_update
+[global]
+class `[[TapTapArchiveMeta]]` prototype Object
+{
+    // Required, up to 60 bytes of A-Z a-z 0-9 _ -
+    [field] property name : string { get; set; }
+
+    // Required, up to 500 bytes
+    [field] property summary : string { get; set; }
+
+    // Up to 1000 bytes. Default ""
+    [field, type_hint = `string?`]
+    property extra : gmval { get; set; }
+
+    // Seconds played. Default 0
+    [field, type_hint = `int32?`]
+    property playtime : gmval { get; set; }
+}
+
+// ============================================================
+// Setup
+// ============================================================
+
+// True when a TapTap SDK is in this build (Android, iOS, Windows, HTML5); false on macOS / Linux
+[global, bind = typed_gml]
+function taptap_is_supported() : bool;
+
+// "GMTapTap <version> (<platform>)"
+[global, bind = typed_gml]
+function taptap_get_version() : string;
+
+// Which SDK answers: "android", "ios", "pc", "minigame" (HTML5) or "none"
+[global, bind = typed_gml]
+function taptap_get_backend() : string;
+
+// The last error a call returned, as text ("" when the last call succeeded)
+[global, bind = typed_gml]
+function taptap_get_last_error() : string;
+
+// Starts TapTap. In China call it only after the player accepted your privacy policy. callback(result) once the SDK
+// checked the keys (Android / iOS: TapTap's init callback; PC: TapSDK_Init; HTML5: at once). result.restart_required
+// (PC) means: quit now, TapTap starts the game again. Returns Ok, AlreadyInitialized, InvalidArgument, NoActivity,
+// RestartRequired, PlatformNotFound or NotSupported
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_init([type_hint = `TapTapConfig`] config: gmval, callback: func) : gmval;
+
+[global, bind = typed_gml]
+function taptap_is_initialized() : bool;
+
+// Drops every listener and pending callback (TapTap PC: shuts the SDK down). Called by itself at game end
+[global, finish_fn, bind = typed_gml]
+function taptap_shutdown() : unit;
+
+// TapTap PC: callback({ state, device_name }) when TapTap PC's state changes (TapTapSystemState)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_set_system_listener(callback: func) : gmval;
+
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_remove_listener([type_hint = `TapTapListener`] listener: int32) : gmval;
+
+// ============================================================
+// Login
+// ============================================================
+
+// Asks the player to log in with TapTap. scopes: comma-separated, "public_profile" (name + avatar) or "basic_info"
+// (ids only, no confirm screen), plus "user_friends" / "email" (Global). callback(result): result.account (account
+// struct, undefined when failed) and result.code (HTML5: the tap.login code your server trades with code2Session;
+// "" elsewhere). Cancel gives status Cancelled. PC: account has open_id + the token only (no name / avatar)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_login(scopes: string, callback: func) : gmval;
+
+// The account kept from the last login (no UI). callback(result): result.logged_in, result.account (or undefined)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_get_current_account(callback: func) : gmval;
+
+// Forgets the local login (the TapTap app stays logged in)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_logout() : gmval;
+
+// ============================================================
+// Compliance: real-name verification and anti-addiction (CN only)
+// ============================================================
+
+// callback(payload) for every compliance result: { code (TapTapComplianceCode), extra (JSON text or ""), action,
+// title, description, duration_seconds } (action ... duration_seconds: TapTap PC actions, else 0 / "")
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_compliance_set_listener(callback: func) : gmval;
+
+// Starts real-name verification + anti-addiction for the logged-in player. user_identifier: the account's open_id
+// (ignored on PC). Results go to the compliance listener. Don't call it again before a result came
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_compliance_startup(user_identifier: string) : gmval;
+
+// Ends compliance (logout); the listener gets Exited
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_compliance_exit() : gmval;
+
+// The player's age range after LoginSuccess: -1 unknown, 0 (0-7), 8 (8-15), 16 (16-17), 18 (adult)
+[global, bind = typed_gml]
+function taptap_compliance_get_age_range() : int32;
+
+// Seconds of play left today for a minor (-1 unknown / not available)
+[global, bind = typed_gml]
+function taptap_compliance_get_remaining_time() : int32;
+
+// Before a payment: may a minor pay `amount_fen` (1/100 CNY)? callback(result): result.allow, result.title,
+// result.description (when not allowed; Android / iOS also show TapTap's own window)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_compliance_check_payment_limit(amount_fen: int32, callback: func) : gmval;
+
+// After a successful payment: reports `amount_fen` for the monthly limit. callback(result)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_compliance_submit_payment(amount_fen: int32, callback: func) : gmval;
+
+// ============================================================
+// Achievements (CN only, needs login)
+// ============================================================
+
+// callback(payload) for every unlock / increment: { success, code, achievement_id, name, platinum, current_steps,
+// newly_unlocked, error_code, error_message }. platinum: this unlock also gave the platinum achievement
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_achievement_set_listener(callback: func) : gmval;
+
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_achievement_unlock(achievement_id: string) : gmval;
+
+// Adds `steps` (> 0) to a step achievement (TapTap sums them and unlocks it at the target)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_achievement_increment(achievement_id: string, steps: int32) : gmval;
+
+// Opens TapTap's achievement list
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_achievement_show() : gmval;
+
+// Android / iOS / HTML5: TapTap's toast on unlock
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_achievement_set_toast_enabled(enabled: bool) : gmval;
+
+// ============================================================
+// Leaderboards (CN, needs login)
+// ============================================================
+
+// Android / iOS: callback({ code, message }) for TapTap's leaderboard window events (500102 = not logged in)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_set_listener(callback: func) : gmval;
+
+// Opens TapTap's leaderboard window (TapTapCollection)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_open(leaderboard_id: string, [type_hint = `TapTapCollection`] collection: int32) : gmval;
+
+// Submits one score (a whole number). callback(result): result.leaderboard_id, period_token, new_best, raw_score
+// (the player's score after this one), score_display
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_submit_score(leaderboard_id: string, score: real, callback: func) : gmval;
+
+// One page of scores. page: "" for the first, then result.next_page; period_token "" = the current period.
+// callback(result): result.board, result.scores (array of score), result.next_page ("" when there are no more)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_load_scores(leaderboard_id: string, [type_hint = `TapTapCollection`] collection: int32, page: string, period_token: string, callback: func) : gmval;
+
+// The player's own score. callback(result): result.board, result.score (score struct, undefined when not ranked)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_load_player_score(leaderboard_id: string, [type_hint = `TapTapCollection`] collection: int32, period_token: string, callback: func) : gmval;
+
+// Scores around the player's (max_count 1-25, the player included). callback(result): result.board, result.scores
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_load_centered_scores(leaderboard_id: string, [type_hint = `TapTapCollection`] collection: int32, period_token: string, max_count: int32, callback: func) : gmval;
+
+// Android / iOS: opens a player's TapTap profile (either id may be "")
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_leaderboard_show_user_profile(open_id: string, union_id: string) : gmval;
+
+// ============================================================
+// Cloud save (CN, needs login). Android, iOS, PC
+// ============================================================
+
+// Android / iOS: callback({ code }) for cloud-save state: 300001 log in again, 300002 init failed
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_set_listener(callback: func) : gmval;
+
+// callback(result): result.saves (array of archive)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_list(callback: func) : gmval;
+
+// Uploads the file at data_path (<= 10 MB) as a new save; cover_path "" or a PNG/JPG (<= 512 KB).
+// Use full paths (game_save_id + name). callback(result): result.archive
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_create([type_hint = `TapTapArchiveMeta`] meta: gmval, data_path: string, cover_path: string, callback: func) : gmval;
+
+// Replaces a save. callback(result): result.archive (its file_id changes)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_update(uuid: string, [type_hint = `TapTapArchiveMeta`] meta: gmval, data_path: string, cover_path: string, callback: func) : gmval;
+
+// callback(result): result.uuid
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_delete(uuid: string, callback: func) : gmval;
+
+// Downloads a save's data into target_path (a full path the game may write). callback(result): result.path, result.size
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_get_data(uuid: string, file_id: string, target_path: string, callback: func) : gmval;
+
+// Downloads a save's cover into target_path. callback(result): result.path, result.size
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_cloudsave_get_cover(uuid: string, file_id: string, target_path: string, callback: func) : gmval;
+
+// ============================================================
+// License (paid games) and DLC. Android, PC
+// ============================================================
+
+// callback({ kind, dlc_id, owned }) each time ownership is known or changes: kind "game" (the paid game) or "dlc".
+// Android: "game" after a passed licence check (a failed one shows TapTap's blocking window instead), "dlc" after a
+// purchase. PC: the answer to taptap_license_check, refunds and DLC purchases / downloads
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_license_set_listener(callback: func) : gmval;
+
+// Checks that the player owns the game (force: ask TapTap now instead of using the cached answer). The answer goes to
+// the license listener
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_license_check(force: bool) : gmval;
+
+// DLC ownership. dlc_ids: comma-separated (up to 20). callback(result): result.dlcs = array of { dlc_id, owned, name,
+// original_price, discounted_price } (names and prices in fen: PC only; "" / -1 on Android)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_dlc_query(dlc_ids: string, callback: func) : gmval;
+
+// Opens TapTap's purchase page for a DLC. callback(result): result.dlc_id, result.purchased (Android: the payment's
+// result; PC: false: the purchase arrives later in the license listener)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_dlc_purchase(dlc_id: string, callback: func) : gmval;
+
+// ============================================================
+// Moments: TapTap's embedded community (CN, Android / iOS)
+// ============================================================
+
+// callback({ code, message }) for moment events (TapTap's codes: 10000 published, 20000 unread count in message,
+// 30000 opened, 30100 closed, 60000 logged in, 70000 scene event as JSON)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_moment_set_listener(callback: func) : gmval;
+
+// Opens the game's TapTap community page; scene_id "" for the main page
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_moment_open(scene_id: string) : gmval;
+
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_moment_close() : gmval;
+
+// Asks for the unread notice count (the moment listener gets code 20000 with the count). At most once a minute
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_moment_fetch_notification() : gmval;
+
+// Opens TapTap's post editor with text and an image (image_path "" for none; a full path)
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_moment_publish(content: string, image_path: string) : gmval;
+
+// ============================================================
+// TapDB analytics events (Android / iOS)
+// ============================================================
+
+// properties_json: a JSON object as text ("" for none; json_stringify(struct))
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_event_log(name: string, properties_json: string) : gmval;
+
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_event_set_user(user_id: string, properties_json: string) : gmval;
+
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_event_clear_user() : gmval;
+
+// Properties added to every later event
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_event_add_common(properties_json: string) : gmval;
+
+// ============================================================
+// Update and review (CN, Android)
+// ============================================================
+
+// Checks the developer centre's "force update" setting and shows TapTap's update window when needed
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_update_check_force() : gmval;
+
+// Opens the game's TapTap store page to update
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_update_open() : gmval;
+
+// Opens the game's TapTap review page
+[global, bind = typed_gml, type_hint = `TapTapStatus`]
+function taptap_review_open() : gmval;
