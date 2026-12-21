@@ -135,6 +135,11 @@ battle, share, ads, H5 cloud save (TapTap's mini-game file system), a macOS / Li
 **Never tried with a real TapTap game.** TapTap gives test keys only to verified developers, so everything above ran on
 a simulated SDK or without an account.
 
+## Support
+
+GMTapTap is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
+
 ## License
 
 GMTapTap: free to use, also in games you sell. Your game's credits must say "Uses GMTapTap by Kaguva Games". See [LICENSE](LICENSE).
