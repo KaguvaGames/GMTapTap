@@ -18,6 +18,19 @@ What has been checked and how to check the rest with your account: [TESTING.md](
 
 Nothing has run against a real TapTap app yet: that needs your Client ID / Token (and a device, or TapTap PC).
 
+## When to use it
+
+**A good choice for:**
+
+- Games for the TapTap store in China: login, real-name and play-time checks, achievements and cloud saves.
+- One set of functions for Android, iPhone, TapTap's Windows program and its web mini-games.
+
+**Better with something else:**
+
+- Games sold only outside China: most of TapTap's services, such as achievements and leaderboards, work only in its Chinese store.
+- In-app purchases through TapTap: they are not in this version, so you would have to use TapTap's own SDK for them.
+- A quick release without testing time: nothing has run against a real TapTap game yet, only without an account or with a stand-in.
+
 ## Quick start
 
 1. Put the extension in your game: the `GMTapTap` and `ExtensionCore` extensions and the scripts `GMTapTap_API`,
