@@ -150,11 +150,11 @@ a simulated SDK or without an account.
 
 ## Support
 
-GMTapTap is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva Games
+GMTapTap is free, also in games that you sell (see the licence). If it helps your game, you can support Kaguva
 on Ko-fi: https://ko-fi.com/kaguva. Tips pay for new extensions and test devices. They are never required.
 
 ## License
 
-GMTapTap: free to use, also in games you sell. Your game's credits must say "Uses GMTapTap by Kaguva Games". See [LICENSE](LICENSE).
+GMTapTap: free to use, also in games you sell. Your game's credits must say "Uses GMTapTap by Kaguva". See [LICENSE](LICENSE).
 TapSDK is TapTap's, under its own terms; it is fetched by Gradle and CocoaPods or
 copied by you (`taptap_api.dll`), never bundled here.
